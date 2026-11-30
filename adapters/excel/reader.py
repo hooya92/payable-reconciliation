@@ -494,6 +494,36 @@ def classify_excel_input(path: str|Path) -> str:
     return "unknown"
 
 
+_PRIOR_GROUP_LABELS=("거래처코드","거래처명","적요","금액")
+
+
+def explain_unrecognized(path: str|Path) -> str:
+    """Why a file was not recognised: the closest header row and the statement columns it lacks."""
+    groups=[("거래처코드","거래처 코드","코드"),("거래처명","거래처","업체명"),("적요","내역","내용"),("금액","미지급금","잔액")]
+    best=None
+    try:
+        wb=_load_workbook(path,read_only=True,data_only=False)
+    except Exception as exc:
+        return f"파일을 열지 못함 ({exc})"
+    try:
+        for ws in wb.worksheets:
+            limit=min(ws.max_row,30) if ws.max_row is not None else 30
+            for r,row in enumerate(islice(ws.iter_rows(min_row=1,values_only=True),limit),start=1):
+                vals=[_header(v) for v in row]
+                hit=[any(_header(n) in vals for n in g) for g in groups]
+                if best is None or sum(hit)>sum(best[2]):
+                    best=(ws.title,r,hit,[_text(v).strip() for v in row if not _is_blank(v)])
+    finally:
+        wb.close()
+    if best is None or not any(best[2]):
+        return "명세서 머리글(거래처코드·거래처명·적요·금액)이 있는 행을 위 30행 안에서 찾지 못함"
+    sheet,row,hit,found=best
+    missing=[label for label,ok in zip(_PRIOR_GROUP_LABELS,hit) if not ok]
+    shown=", ".join(found[:8])+(" …" if len(found)>8 else "")
+    return (f"'{sheet}' 시트 {row}행 머리글에 {'·'.join(missing)} 열이 없음 "
+            f"(찾은 머리글: {shown})")
+
+
 def _attach_row_text(path, out):
     """Fill InputIssue.row_text from the source rows. Best effort: never breaks the read."""
     if not out.issues:
