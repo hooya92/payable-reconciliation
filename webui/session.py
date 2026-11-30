@@ -13,7 +13,7 @@ from pathlib import Path
 
 from adapters import updater
 from adapters.excel.month_end_statement import write_month_end_statement
-from adapters.excel.reader import classify_excel_input
+from adapters.excel.reader import classify_excel_input, explain_unrecognized
 from adapters.excel.writer import write_result
 from application.service import run_reconciliation
 from application.workflow import (
@@ -296,7 +296,7 @@ class Session:
             elif kind == "ambiguous":
                 rejected.append(f"{name}: 명세서와 더존 구조가 함께 보여 자동 분류하지 않음")
             else:
-                rejected.append(f"{name}: 명세서/더존 원장 구조를 식별하지 못함")
+                rejected.append(f"{name}: {explain_unrecognized(p)}")
         if added:
             self._invalidate()
             self._align_period(detected=detected)

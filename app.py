@@ -11,7 +11,7 @@ from datetime import date
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from adapters.excel.reader import classify_excel_input, detect_douzone_periods, detect_statement_periods, read_douzone, read_prior
+from adapters.excel.reader import classify_excel_input, explain_unrecognized, detect_douzone_periods, detect_statement_periods, read_douzone, read_prior
 from adapters.excel.writer import write_result
 from adapters.excel.month_end_statement import write_month_end_statement
 from domain.models import Status
@@ -940,7 +940,7 @@ class App(ctk.CTk):
             elif kind=="ambiguous":
                 rejected.append(f"{Path(p).name}: 명세서와 더존 구조가 함께 보여 자동 분류하지 않음")
             else:
-                rejected.append(f"{Path(p).name}: 명세서/더존 원장 구조를 식별하지 못함")
+                rejected.append(f"{Path(p).name}: {explain_unrecognized(p)}")
 
         if added_prior or added_raw:
             self._refresh_file_counts()
