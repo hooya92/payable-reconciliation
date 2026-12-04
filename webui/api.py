@@ -40,8 +40,8 @@ class Api:
     def open_inputs(self):
         return self._session.open_inputs()
 
-    def run_reconciliation(self):
-        return self._session.run_reconciliation()
+    def run_reconciliation(self, codes_text=None):
+        return self._session.run_reconciliation(None if codes_text is None else str(codes_text))
 
     def export_month_end(self):
         return self._session.export_month_end()

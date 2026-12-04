@@ -89,5 +89,47 @@ class SampleRunTests(unittest.TestCase):
         self.assertIn("25399", str(ctx.exception))
 
 
+def trade_prior(path, amount_header):
+    """A 외상매입금 statement whose amount column is titled with the account name."""
+    wb = Workbook(); ws = wb.active; ws.title = "26.08"
+    ws.append(["외상매입금 명세"]); ws.append(["코드", "거래처", "날짜", "적요", amount_header])
+    ws.append([None, None, "2026-08-01", "8월 원재료", 1000000])
+    ws.append(["001111", "가상상사", "소계", None, "=SUM(E3:E3)"])
+    ws.append(["합 계", None, None, None, '=SUMIF(C3:C4,"소계",E3:E4)'])
+    wb.save(path); wb.close()
+
+
+def trade_raw(path):
+    wb = Workbook(); ws = wb.active
+    ws.append(["기표일자", "계정코드", "계정과목명", "거래처코드", "거래처명", "적요", "차변", "대변"])
+    ws.append(["2026-09-05", "25100", "외상매입금", "001111", "가상상사", "8월 원재료", 1000000, 0])
+    ws.append(["2026-09-20", "25100", "외상매입금", "001111", "가상상사", "9월 원재료", 0, 300000])
+    wb.save(path); wb.close()
+
+
+class OtherAccountTests(unittest.TestCase):
+    """Accounts other than 25301: the same flow end to end, including the month-end statement."""
+
+    def test_trade_payables_with_the_account_name_as_amount_header(self):
+        from adapters.excel.month_end_statement import write_month_end_statement
+        from adapters.excel.reader import classify_excel_input
+        from openpyxl import load_workbook
+        for header in ("금액", "외상매입금", "미지급비용", "금액(원)"):
+            with self.subTest(header=header), tempfile.TemporaryDirectory() as folder:
+                p, r, out = Path(folder) / "p.xlsx", Path(folder) / "r.xlsx", Path(folder) / "out.xlsx"
+                trade_prior(p, header); trade_raw(r)
+                self.assertEqual(classify_excel_input(p), "prior")
+                run = run_reconciliation([p], [r], parse_account_codes("25100"), PERIOD)
+                self.assertEqual([x.status for x in run.results], [Status.MATCHED])
+                write_month_end_statement(out, [p], run.results, run.new_items, run.issues, PERIOD,
+                                          journal_items=run.journal_items, journal_sources=run.journal_sources)
+                wb = load_workbook(out)
+                try:
+                    body = [row[3] for row in wb["26.09 당월명세서"].iter_rows(min_row=3, values_only=True)]
+                    self.assertIn("9월 원재료", body)
+                finally:
+                    wb.close()
+
+
 if __name__ == "__main__":
     unittest.main()

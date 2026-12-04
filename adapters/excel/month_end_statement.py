@@ -23,7 +23,7 @@ from adapters.excel.companion_sheets import (
     HEADER_ROW, add_presence_column, is_generated_companion, write_detail_sheet, write_review_sheet,
 )
 from adapters.excel.reader import (
-    _period_from_sheet_title, _first, _header, _is_blank, _is_summary_label, _select_prior_sheets, _statement_row_kinds,
+    PRIOR_AMOUNT_HEADERS, PRIOR_HEADER_GROUPS, _period_from_sheet_title, _first, _header, _is_blank, _is_summary_label, _select_prior_sheets, _statement_row_kinds,
 )
 from domain.models import Status, DataQuality
 from domain.normalization import parse_amount, parse_literal_amount_formula
@@ -34,12 +34,7 @@ from adapters.excel.month_end_status import (
 from domain.period import AccountingPeriod
 
 
-_PRIOR_HEADERS=[
-    ("거래처코드","거래처 코드","코드"),
-    ("거래처명","거래처","업체명"),
-    ("적요","내역","내용"),
-    ("금액","미지급금","잔액"),
-]
+_PRIOR_HEADERS=PRIOR_HEADER_GROUPS
 
 
 STATEMENT_SUFFIX=" 당월명세서"
@@ -228,7 +223,7 @@ def write_month_end_statement(path, prior_paths, results, new_items, issues, per
             "name":_first(headers,"거래처명","거래처","업체명"),
             "date":_first(headers,"날짜","일자","기표일자"),
             "desc":_first(headers,"적요","내역","내용"),
-            "amount":_first(headers,"금액","미지급금","잔액"),
+            "amount":_first(headers,*PRIOR_AMOUNT_HEADERS),
         }
         if not all(fields[k] for k in ("code","name","desc","amount")):
             raise ValueError("거래처코드/거래처명/적요/금액 열을 안전하게 식별하지 못했습니다.")

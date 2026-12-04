@@ -282,6 +282,16 @@ DOUZONE_REQUIRED_GROUPS=(
 )
 
 
+# Statement (명세서) header names. The amount column is often titled with the account itself
+# (외상매입금, 미지급비용 …) when the statement is for an account other than 미지급금.
+PRIOR_CODE_HEADERS=("거래처코드","거래처 코드","코드")
+PRIOR_NAME_HEADERS=("거래처명","거래처","업체명")
+PRIOR_DESC_HEADERS=("적요","내역","내용")
+PRIOR_AMOUNT_HEADERS=("금액","미지급금","잔액","금액(원)","잔액(원)","미지급금액","미지급액","미지급잔액",
+                      "외상매입금","외상매입금액","미지급비용","미지급비용액")
+PRIOR_HEADER_GROUPS=[PRIOR_CODE_HEADERS,PRIOR_NAME_HEADERS,PRIOR_DESC_HEADERS,PRIOR_AMOUNT_HEADERS]
+
+
 def _period_from_sheet_title(title):
     """Parse common monthly sheet names such as 26.07, 2026-07, 2026년 7월."""
     text=_text(title).strip()
@@ -309,7 +319,7 @@ def _sheet_matches_period(title, period):
 def detect_statement_periods(path: str|Path) -> list[AccountingPeriod]:
     """Return month periods from statement-like worksheet titles only."""
     wb=_load_workbook(path,read_only=True,data_only=False)
-    groups=[("거래처코드","거래처 코드","코드"),("거래처명","거래처","업체명"),("적요","내역","내용"),("금액","미지급금","잔액")]
+    groups=PRIOR_HEADER_GROUPS
     found=set()
     try:
         for ws in wb.worksheets:
@@ -460,12 +470,7 @@ def detect_douzone_periods(path: str|Path, account_codes:set[str]|None=None) -> 
 def classify_excel_input(path: str|Path) -> str:
     """Classify an Excel input structurally as 'prior', 'douzone', 'ambiguous', or 'unknown'."""
     wb=_load_workbook(path,read_only=True,data_only=False)
-    prior_groups=[
-        ("거래처코드","거래처 코드","코드"),
-        ("거래처명","거래처","업체명"),
-        ("적요","내역","내용"),
-        ("금액","미지급금","잔액"),
-    ]
+    prior_groups=PRIOR_HEADER_GROUPS
     douzone_groups=DOUZONE_REQUIRED_GROUPS
     prior_found=False
     douzone_found=False
@@ -499,7 +504,7 @@ _PRIOR_GROUP_LABELS=("거래처코드","거래처명","적요","금액")
 
 def explain_unrecognized(path: str|Path) -> str:
     """Why a file was not recognised: the closest header row and the statement columns it lacks."""
-    groups=[("거래처코드","거래처 코드","코드"),("거래처명","거래처","업체명"),("적요","내역","내용"),("금액","미지급금","잔액")]
+    groups=PRIOR_HEADER_GROUPS
     best=None
     try:
         wb=_load_workbook(path,read_only=True,data_only=False)
@@ -670,7 +675,7 @@ def read_douzone(path: str|Path, account_codes:set[str]|None=None, period: Accou
 def read_prior(path: str|Path, owner: str = "", period: AccountingPeriod|None=None) -> ReadResult:
     wb=_load_workbook(path,read_only=True,data_only=False); out=ReadResult()
     verified_zero_groups=0
-    groups=[("거래처코드","거래처 코드","코드"),("거래처명","거래처","업체명"),("적요","내역","내용"),("금액","미지급금","잔액")]
+    groups=PRIOR_HEADER_GROUPS
     try:
         # Generated month-end drafts containing unresolved reviews must not be
         # silently treated as approved opening balances in the next month.
@@ -688,7 +693,7 @@ def read_prior(path: str|Path, owner: str = "", period: AccountingPeriod|None=No
                 "vendor_name":_first(vals,"거래처명","거래처","업체명"),
                 "date":_first(vals,"날짜","일자","기표일자"),
                 "description":_first(vals,"적요","내역","내용"),
-                "amount":_first(vals,"금액","미지급금","잔액")}
+                "amount":_first(vals,*PRIOR_AMOUNT_HEADERS)}
             required=("vendor_code","vendor_name","description","amount")
             missing=[x for x in required if not cols[x]]
             if missing:
