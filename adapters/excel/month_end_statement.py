@@ -23,7 +23,7 @@ from adapters.excel.companion_sheets import (
     HEADER_ROW, add_presence_column, is_generated_companion, write_detail_sheet, write_review_sheet,
 )
 from adapters.excel.reader import (
-    PRIOR_AMOUNT_HEADERS, PRIOR_HEADER_GROUPS, _period_from_sheet_title, _first, _header, _is_blank, _is_summary_label, _select_prior_sheets, _statement_row_kinds,
+    PRIOR_AMOUNT_HEADERS, PRIOR_CODE_HEADERS, PRIOR_DESC_HEADERS, PRIOR_HEADER_GROUPS, PRIOR_NAME_HEADERS, _period_from_sheet_title, _first, _header, _is_blank, _is_summary_label, _select_prior_sheets, _statement_row_kinds,
 )
 from domain.models import Status, DataQuality
 from domain.normalization import parse_amount, parse_literal_amount_formula
@@ -219,10 +219,10 @@ def write_month_end_statement(path, prior_paths, results, new_items, issues, per
         if clash:
             raise ValueError(f"양식 파일에 당월 시트({clash[0]})가 이미 있습니다. 그 시트를 삭제하거나 이름을 바꾼 뒤 다시 실행해 주세요.")
         fields={
-            "code":_first(headers,"거래처코드","거래처 코드","코드"),
-            "name":_first(headers,"거래처명","거래처","업체명"),
+            "code":_first(headers,*PRIOR_CODE_HEADERS),
+            "name":_first(headers,*PRIOR_NAME_HEADERS),
             "date":_first(headers,"날짜","일자","기표일자"),
-            "desc":_first(headers,"적요","내역","내용"),
+            "desc":_first(headers,*PRIOR_DESC_HEADERS),
             "amount":_first(headers,*PRIOR_AMOUNT_HEADERS),
         }
         if not all(fields[k] for k in ("code","name","desc","amount")):

@@ -284,9 +284,9 @@ DOUZONE_REQUIRED_GROUPS=(
 
 # Statement (명세서) header names. The amount column is often titled with the account itself
 # (외상매입금, 미지급비용 …) when the statement is for an account other than 미지급금.
-PRIOR_CODE_HEADERS=("거래처코드","거래처 코드","코드")
-PRIOR_NAME_HEADERS=("거래처명","거래처","업체명")
-PRIOR_DESC_HEADERS=("적요","내역","내용")
+PRIOR_CODE_HEADERS=("거래처코드","거래처 코드","코드","거래처번호","업체코드")
+PRIOR_NAME_HEADERS=("거래처명","거래처","업체명","상호","업체","거래처상호")
+PRIOR_DESC_HEADERS=("적요","내역","내용","거래내용","적요내용","품명")
 PRIOR_AMOUNT_HEADERS=("금액","미지급금","잔액","금액(원)","잔액(원)","미지급금액","미지급액","미지급잔액",
                       "외상매입금","외상매입금액","미지급비용","미지급비용액")
 PRIOR_HEADER_GROUPS=[PRIOR_CODE_HEADERS,PRIOR_NAME_HEADERS,PRIOR_DESC_HEADERS,PRIOR_AMOUNT_HEADERS]
@@ -467,6 +467,11 @@ def detect_douzone_periods(path: str|Path, account_codes:set[str]|None=None) -> 
     return sorted(found)
 
 
+def _looks_like_ledger(vals):
+    return (any(_header(n) in vals for n in DOUZONE_DEBIT_HEADERS)
+            and any(_header(n) in vals for n in DOUZONE_CREDIT_HEADERS))
+
+
 def classify_excel_input(path: str|Path) -> str:
     """Classify an Excel input structurally as 'prior', 'douzone', 'ambiguous', or 'unknown'."""
     wb=_load_workbook(path,read_only=True,data_only=False)
@@ -477,7 +482,9 @@ def classify_excel_input(path: str|Path) -> str:
     try:
         for ws in wb.worksheets:
             phr,pvals=_header_row(ws,prior_groups)
-            if phr:
+            # A table with 차변/대변 columns is a ledger, never a statement: a 계정별원장 export
+            # (no per-row 계정코드) would otherwise look like a statement with a 잔액 column.
+            if phr and not _looks_like_ledger(pvals):
                 prior_found=True
 
             dhr,dvals=_header_row(ws,douzone_groups)
@@ -515,6 +522,9 @@ def explain_unrecognized(path: str|Path) -> str:
             limit=min(ws.max_row,30) if ws.max_row is not None else 30
             for r,row in enumerate(islice(ws.iter_rows(min_row=1,values_only=True),limit),start=1):
                 vals=[_header(v) for v in row]
+                if _looks_like_ledger(vals) and _douzone_columns(vals)["account_code"] is None:
+                    return (f"'{ws.title}' 시트 {r}행이 더존 원장 모양(차변·대변)이지만 행마다 붙은 계정코드 열이 없음 "
+                            "(계정별원장 형식). 전표·분개장처럼 계정코드 열이 있는 형식으로 내려받아 주세요")
                 hit=[any(_header(n) in vals for n in g) for g in groups]
                 if best is None or sum(hit)>sum(best[2]):
                     best=(ws.title,r,hit,[_text(v).strip() for v in row if not _is_blank(v)])
@@ -689,10 +699,10 @@ def read_prior(path: str|Path, owner: str = "", period: AccountingPeriod|None=No
         for ws,hr,vals in selected:
             out.recognized_sheets.append(ws.title)
             cols={
-                "vendor_code":_first(vals,"거래처코드","거래처 코드","코드"),
-                "vendor_name":_first(vals,"거래처명","거래처","업체명"),
+                "vendor_code":_first(vals,*PRIOR_CODE_HEADERS),
+                "vendor_name":_first(vals,*PRIOR_NAME_HEADERS),
                 "date":_first(vals,"날짜","일자","기표일자"),
-                "description":_first(vals,"적요","내역","내용"),
+                "description":_first(vals,*PRIOR_DESC_HEADERS),
                 "amount":_first(vals,*PRIOR_AMOUNT_HEADERS)}
             required=("vendor_code","vendor_name","description","amount")
             missing=[x for x in required if not cols[x]]

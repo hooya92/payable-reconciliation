@@ -131,5 +131,29 @@ class OtherAccountTests(unittest.TestCase):
                     wb.close()
 
 
+class HeaderVariantTests(unittest.TestCase):
+    def test_common_statement_header_names_are_recognised(self):
+        from adapters.excel.reader import classify_excel_input
+        base = ["거래처코드", "거래처명", "날짜", "적요", "금액"]
+        for index, name in ((0, "거래처번호"), (0, "업체코드"), (1, "상호"), (1, "업체"),
+                            (3, "품명"), (3, "거래내용"), (4, "외상매입금"), (4, "미지급비용")):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as folder:
+                header = list(base); header[index] = name
+                wb = Workbook(); ws = wb.active; ws.title = "26.08"
+                ws.append(header); ws.append(["001", "가상", "2026-08-01", "x", 100])
+                path = Path(folder) / "p.xlsx"; wb.save(path); wb.close()
+                self.assertEqual(classify_excel_input(path), "prior")
+
+    def test_a_ledger_without_account_code_column_is_not_taken_for_a_statement(self):
+        from adapters.excel.reader import classify_excel_input, explain_unrecognized
+        with tempfile.TemporaryDirectory() as folder:
+            wb = Workbook(); ws = wb.active
+            ws.append(["일자", "거래처코드", "거래처명", "적요", "차변", "대변", "잔액"])
+            ws.append(["2026-09-01", "001", "가상", "x", 100, 0, 0])
+            path = Path(folder) / "ledger.xlsx"; wb.save(path); wb.close()
+            self.assertEqual(classify_excel_input(path), "unknown")
+            self.assertIn("계정코드 열이 없음", explain_unrecognized(path))
+
+
 if __name__ == "__main__":
     unittest.main()
