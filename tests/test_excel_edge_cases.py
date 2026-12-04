@@ -202,7 +202,7 @@ class ExcelEdgeCaseTests(unittest.TestCase):
             p=Path(tmp)/"prior_changed.xlsx"; wb=Workbook(); ws=wb.active; ws.title="명세"
             ws.append(["거래처코드","거래처명","적요","청구액"])
             ws.append(["001234","가상상사","유류비",100000]); wb.save(p)
-            with self.assertRaisesRegex(ValueError,"데이터 표처럼 보이지만"):
+            with self.assertRaisesRegex(ValueError,"머리글에 금액 열이 없음"):
                 read_prior(p)
 
     def test_douzone_partial_data_like_sheet_fails_closed(self):

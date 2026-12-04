@@ -14,6 +14,7 @@ import re
 
 from openpyxl import load_workbook
 from openpyxl.comments import Comment
+from openpyxl.styles import Alignment
 from openpyxl.utils.cell import get_column_letter, quote_sheetname
 from openpyxl.styles.cell_style import StyleArray
 from openpyxl.worksheet.hyperlink import Hyperlink
@@ -23,7 +24,7 @@ from adapters.excel.companion_sheets import (
     HEADER_ROW, add_presence_column, is_generated_companion, write_detail_sheet, write_review_sheet,
 )
 from adapters.excel.reader import (
-    PRIOR_AMOUNT_HEADERS, PRIOR_HEADER_GROUPS, _period_from_sheet_title, _first, _header, _is_blank, _is_summary_label, _select_prior_sheets, _statement_row_kinds,
+    PRIOR_AMOUNT_HEADERS, PRIOR_CODE_HEADERS, closest_statement_header, PRIOR_DESC_HEADERS, PRIOR_HEADER_GROUPS, PRIOR_NAME_HEADERS, _period_from_sheet_title, _first, _header, _is_blank, _is_summary_label, _select_prior_sheets, _statement_row_kinds,
 )
 from domain.models import Status, DataQuality
 from domain.normalization import parse_amount, parse_literal_amount_formula
@@ -219,10 +220,10 @@ def write_month_end_statement(path, prior_paths, results, new_items, issues, per
         if clash:
             raise ValueError(f"양식 파일에 당월 시트({clash[0]})가 이미 있습니다. 그 시트를 삭제하거나 이름을 바꾼 뒤 다시 실행해 주세요.")
         fields={
-            "code":_first(headers,"거래처코드","거래처 코드","코드"),
-            "name":_first(headers,"거래처명","거래처","업체명"),
+            "code":_first(headers,*PRIOR_CODE_HEADERS),
+            "name":_first(headers,*PRIOR_NAME_HEADERS),
             "date":_first(headers,"날짜","일자","기표일자"),
-            "desc":_first(headers,"적요","내역","내용"),
+            "desc":_first(headers,*PRIOR_DESC_HEADERS),
             "amount":_first(headers,*PRIOR_AMOUNT_HEADERS),
         }
         if not all(fields[k] for k in ("code","name","desc","amount")):
@@ -666,6 +667,97 @@ def write_month_end_statement(path, prior_paths, results, new_items, issues, per
             notices.append(f"당월 명세서 시트를 맨 앞으로 옮기지 못했습니다. 당월 명세서는 '{ws.title}' 시트입니다.")
 
         # Let Excel recalculate all copied per-vendor subtotal formulas on open.
+        from openpyxl.workbook.properties import CalcProperties
+        wb.calculation=CalcProperties(calcMode="auto",fullCalcOnLoad=True,forceFullCalc=True)
+        wb.active=wb.worksheets.index(ws)
+        wb.save(out)
+        return notices
+    finally:
+        wb.close()
+
+
+def write_unrecognised_statement(path, prior_path, period:AccountingPeriod, reason,
+                                 journal_items=(), journal_sources=None, source_paths=()):
+    """The statement's columns could not be identified, so nothing was reconciled. Still make the
+    month-end file: the statement sheet is copied exactly as it is (renamed, first), and a
+    처리상태 column right of the table says, on every row, why it was not reconciled. The month's
+    ledger lines are listed (not applied) and the review sheet blocks next month until fixed."""
+    out=Path(path).resolve()
+    if any(out==Path(p).resolve() for p in (prior_path, *source_paths)):
+        raise ValueError("원본 Excel에는 덮어쓸 수 없습니다.")
+    template_path=Path(prior_path)
+    if template_path.suffix.lower()!=".xlsx":
+        raise ValueError("원본 양식 보존은 .xlsx 명세서에서만 지원합니다. .xls/.xlsm은 Excel에서 .xlsx로 복사 저장해 주세요.")
+    try:
+        closest=closest_statement_header(template_path)
+    except Exception:
+        closest=None
+    sources=journal_sources or {}
+    wb=load_workbook(template_path)
+    try:
+        previous=[sheet for sheet in wb.worksheets if _period_from_sheet_title(sheet.title)==period.previous()]
+        if len(previous)==1:
+            ws=previous[0]
+        elif closest and closest[0]!="ledger":
+            ws=wb[closest[0]]
+        else:
+            ws=wb.worksheets[0]
+        header=closest[1] if closest and closest[0]==ws.title else 1
+        if ws.protection.sheet:
+            raise ValueError(f"'{ws.title}' 시트가 보호(잠금)되어 있습니다. Excel의 검토 > 시트 보호 해제 후 다시 저장해 주세요.")
+        target_name=statement_sheet_name(period)
+        clash=[sheet.title for sheet in wb.worksheets
+               if sheet.title==target_name or _period_from_sheet_title(sheet.title)==period]
+        if clash:
+            raise ValueError(f"양식 파일에 당월 시트({clash[0]})가 이미 있습니다. 그 시트를 삭제하거나 이름을 바꾼 뒤 다시 실행해 주세요.")
+
+        referenced=_formula_texts(wb)
+        for old in [sheet for sheet in wb.worksheets if sheet is not ws and is_generated_companion(sheet)]:
+            if not any(f"{old.title}!" in text or f"'{old.title}'!" in text for text in referenced):
+                wb.remove(old)
+        ws.title=target_name
+
+        # Beside the table, never inside it: the first column after every used cell.
+        last_col=ws.max_column
+        status_col=last_col+1
+        head=ws.cell(header,status_col)
+        style_from=next((ws.cell(header,c) for c in range(last_col,0,-1) if ws.cell(header,c).value is not None),None)
+        if style_from is not None:
+            head._style=copy(style_from._style)
+        head.value="처리상태"
+        head.comment=Comment(f"자동 대사 안 됨: {reason}","대사 안내")
+        ws.column_dimensions[get_column_letter(status_col)].width=60
+        short=reason.split(" (찾은 머리글")[0]
+        if "머리글에 " in short:
+            short="머리글에 "+short.split("머리글에 ",1)[1]
+        note=f"⚠ 자동 대사 안 됨 · {short}"
+        for r in range(header+1,ws.max_row+1):
+            if any(ws.cell(r,c).value not in (None,"") for c in range(1,last_col+1)):
+                cell=ws.cell(r,status_col)
+                set_text(cell,note)
+                cell.alignment=Alignment(vertical="center")
+
+        reviews=[("입력 데이터 확인","","","명세서 양식","",
+                  f"{reason} · 명세서는 원본 그대로 옮겼고 당월 더존 전표는 반영하지 않음 · "
+                  "열 이름을 고친 뒤 다시 대사하세요",template_path.name,header)]
+        ledger_rows=[]
+        for line in journal_items:
+            amount=_amount(line.credit-line.debit)
+            row=("원장 미반영",line.vendor_code,line.vendor_name,line.description,amount,
+                 f"명세서 양식을 인식하지 못해 본문에 반영하지 않음 · 대변 {line.credit:,.0f} / 차변 {line.debit:,.0f}",
+                 sources.get(id(line),"더존 Raw"),line.row_number)
+            ledger_rows.append(row)
+        reviews.extend(ledger_rows)
+        summary=write_review_sheet(wb,reviews,ws.title)
+        detail=write_detail_sheet(wb,ledger_rows,[],len(reviews),len(journal_items),template_path.name)
+        for generated in (summary,detail):
+            force_text_formulas(generated)
+        notices=[f"명세서 양식을 인식하지 못해 대사하지 않았습니다: {reason}. "
+                 f"명세서는 그대로 옮기고, 이유를 '{ws.title}' 시트의 처리상태 열({get_column_letter(status_col)}열)에 적었습니다."]
+        try:
+            _put_first(wb,ws,notices)
+        except Exception:
+            pass
         from openpyxl.workbook.properties import CalcProperties
         wb.calculation=CalcProperties(calcMode="auto",fullCalcOnLoad=True,forceFullCalc=True)
         wb.active=wb.worksheets.index(ws)

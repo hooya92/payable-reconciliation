@@ -2,7 +2,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from adapters.excel.reader import InputIssue, read_douzone, read_prior
+from adapters.excel.reader import InputIssue, StatementFormatError, read_douzone, read_prior
 from domain.models import ReconcileResult, Status, NewPayable
 from domain.normalization import normalize_code, normalize_text
 from domain.period import AccountingPeriod
@@ -28,6 +28,23 @@ class ReconciliationRun:
     # Typed account codes that had no journal line at all in the period (a typo, or
     # an account with no activity). Shown to the user; never silently ignored.
     unseen_account_codes: list = field(default_factory=list)
+    # The statement's table could not be identified: nothing was reconciled. The month-end file
+    # can still be made (the sheet copied as it is, the reason written beside it).
+    statement_problem: str = ""
+
+
+def _unrecognised_statement_run(path, reason, douzone_paths, account_codes, period):
+    """No reconciliation is possible without the statement's columns; still read the ledger so the
+    month's lines can be listed, and report the reason."""
+    journal_items=[]; issues=[]; journal_sources={}
+    for raw in douzone_paths:
+        dz=read_douzone(raw,account_codes or None,period)
+        lines=sorted(dz.items+dz.review_journal_items,key=lambda item:item.row_number)
+        journal_items.extend(lines); issues.extend(dz.issues)
+        journal_sources.update({id(item):Path(raw).name for item in lines})
+    return ReconciliationRun(period,0,[],[],issues,Counter(),journal_items=journal_items,
+                             journal_sources=journal_sources,
+                             statement_problem=f"{Path(path).name}: {reason}")
 
 
 def run_reconciliation(prior_paths, douzone_paths, account_codes, period):
@@ -35,7 +52,12 @@ def run_reconciliation(prior_paths, douzone_paths, account_codes, period):
         raise ValueError("미지급금 계정코드를 1개 이상 지정해야 합니다.")
     prior_items=[]; opening_reviews=[]; prior_issues=[]
     for path in prior_paths:
-        rr=read_prior(path,Path(path).stem,period.previous())
+        try:
+            rr=read_prior(path,Path(path).stem,period.previous())
+        except StatementFormatError as exc:
+            if len(prior_paths)!=1:
+                raise
+            return _unrecognised_statement_run(path,str(exc),douzone_paths,account_codes,period)
         prior_items.extend(rr.items); opening_reviews.extend(rr.review_items); prior_issues.extend(rr.issues)
 
     review_vendor_seen={}

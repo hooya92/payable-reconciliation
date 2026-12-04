@@ -12,8 +12,8 @@ from datetime import date
 from pathlib import Path
 
 from adapters import updater
-from adapters.excel.month_end_statement import write_month_end_statement
-from adapters.excel.reader import classify_excel_input, explain_unrecognized
+from adapters.excel.month_end_statement import write_month_end_statement, write_unrecognised_statement
+from adapters.excel.reader import classify_excel_input, explain_unrecognized, looks_like_unfamiliar_statement
 from adapters.excel.writer import write_result
 from application.service import run_reconciliation
 from application.workflow import (
@@ -21,7 +21,7 @@ from application.workflow import (
     infer_period_from_inputs, open_saved_folder, reconciliation_breakdown, snapshot_file_digests,
 )
 from domain.models import Status
-from domain.normalization import parse_account_codes
+from domain.normalization import non_liability_codes, parse_account_codes
 from domain.period import AccountingPeriod
 
 IDLE_HINT = "파일 추가 → 대사 시작 → 결과 검토 후 '당월 명세서 생성'"
@@ -280,7 +280,7 @@ class Session:
                 self.adding = False
 
     def _finish_files(self, classified, requested, detected):
-        added, moved, rejected = False, [], []
+        added, moved, rejected, partial = False, [], [], []
         for p, kind, error in classified:
             name = Path(p).name
             if error:
@@ -295,6 +295,12 @@ class Session:
                     if requested != "douzone": moved.append(f"{name} → 더존 원장")
             elif kind == "ambiguous":
                 rejected.append(f"{name}: 명세서와 더존 구조가 함께 보여 자동 분류하지 않음")
+            elif requested == "prior" and looks_like_unfamiliar_statement(p):
+                # Put in the 명세서 slot on purpose: accept it. Nothing can be reconciled without its
+                # columns, but the month-end file is still made and says what is missing.
+                if p not in self.prior_paths:
+                    self.prior_paths.append(p); added = True
+                    partial.append(f"{name}: {explain_unrecognized(p)}")
             else:
                 rejected.append(f"{name}: {explain_unrecognized(p)}")
         if added:
@@ -305,6 +311,11 @@ class Session:
         if moved:
             self._banner("idle", "파일 자동 분류",
                          "잘못된 칸에서 선택한 파일을 구조에 맞게 자동 배치했습니다: " + " · ".join(moved))
+        if partial:
+            self._notice("warning", "명세서 형식 일부 미인식",
+                         "다음 명세서는 표의 열을 다 알아보지 못했습니다. 추가는 했지만 자동 대사는 하지 않습니다.\n"
+                         "'당월 명세서 생성'을 누르면 명세서를 그대로 옮기고, 안 되는 이유를 표 오른쪽 처리상태 열에 적습니다.\n\n"
+                         + "\n".join(partial))
         if rejected:
             self._notice("warning", "파일 자동 분류 확인",
                          "다음 파일은 안전하게 자동 분류할 수 없어 추가하지 않았습니다.\n\n" + "\n".join(rejected))
@@ -395,6 +406,16 @@ class Session:
     def _finish_run(self, period, sources, run, digests):
         self.results, self.new_items, self.issues = run.results, run.new_items, run.issues
         self.run, self.counts = run, run.counts
+        if run.statement_problem:
+            self.rows = []
+            self.preflight = {"text": "명세서 양식을 인식하지 못해 자동 대사를 하지 않았습니다.", "ok": False}
+            self.last_period, self.last_source_paths, self.last_source_digests = period, sources, digests
+            self._banner("warning", "명세서 양식 확인 필요",
+                         f"{run.statement_problem} · '당월 명세서 생성'을 누르면 명세서를 그대로 옮기고 "
+                         "이유를 처리상태 열에 적습니다.")
+            self.inputs_open = False
+            self.running = False
+            return
         rows = []
         for i, x in enumerate(self.results):
             matched = x.status in AUTO
@@ -411,8 +432,16 @@ class Session:
         detail = completion_detail(period, run.prior_count, self.counts, len(self.new_items), len(self.issues))
         if run.unseen_account_codes:
             detail += " · 이 달 전표가 없는 계정코드: " + ", ".join(run.unseen_account_codes)
-        flagged = b["review"] or b["issues"] or run.unseen_account_codes
+        odd = non_liability_codes(parse_account_codes(self.account_codes))
+        if odd:
+            detail += (" · ⚠ 부채 계정이 아닌 코드(" + ", ".join(odd) + "): 차변·대변 방향이 반대라 결과를 꼭 확인하세요")
+        flagged = b["review"] or b["issues"] or run.unseen_account_codes or odd
         self._banner("success", "대사 완료 · 확인 항목 있음" if flagged else "대사 완료", detail)
+        if odd:
+            self._notice("warning", "부채 계정이 아닌 계정코드",
+                         "입력한 계정코드 중 " + ", ".join(odd) + "은(는) 부채 계정(2로 시작)이 아닙니다.\n"
+                         "이 프로그램은 대변을 발생, 차변을 지급으로 봅니다. 선급금·외상매출금 같은 자산 계정은 "
+                         "방향이 반대라 대사 결과가 맞지 않을 수 있으니 꼭 확인해 주세요.")
         self.inputs_open = False
         self.running = False
 
@@ -440,12 +469,18 @@ class Session:
         with self.lock:
             try:
                 run = self.run
-                notices = write_month_end_statement(
-                    path, self.prior_paths, run.results, run.new_items, run.issues, p,
-                    standalone_debits=run.standalone_debits,
-                    standalone_debit_sources=run.standalone_debit_sources,
-                    journal_items=run.journal_items, journal_sources=run.journal_sources,
-                    source_paths=self.last_source_paths)
+                if run.statement_problem:
+                    notices = write_unrecognised_statement(
+                        path, self.prior_paths[0], p, run.statement_problem.split(": ", 1)[-1],
+                        journal_items=run.journal_items, journal_sources=run.journal_sources,
+                        source_paths=self.last_source_paths)
+                else:
+                    notices = write_month_end_statement(
+                        path, self.prior_paths, run.results, run.new_items, run.issues, p,
+                        standalone_debits=run.standalone_debits,
+                        standalone_debit_sources=run.standalone_debit_sources,
+                        journal_items=run.journal_items, journal_sources=run.journal_sources,
+                        source_paths=self.last_source_paths)
                 self._banner("success", "당월 명세서 초안 생성",
                              f"{Path(path).name} · 전월 양식 기반, 검토필요·대사상세 시트는 삭제 가능합니다.")
                 if notices:

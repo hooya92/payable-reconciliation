@@ -9,6 +9,12 @@ def parse_account_codes(text: object) -> set[str]:
     return {normalize_code(part) for part in parts if part.strip()}
 
 
+def non_liability_codes(codes) -> list[str]:
+    """Typed account codes that are not liabilities (Korean chart of accounts: 2xxxx). The
+    reconciliation reads 대변 as an increase and 차변 as a payment, which is reversed for assets."""
+    return sorted(code for code in codes if code[:1].isdigit() and code[:1] != "2")
+
+
 def normalize_code(value: object) -> str:
     """Codes are identifiers, never dates. Do not infer or pad missing leading zeroes."""
     if value is None:
