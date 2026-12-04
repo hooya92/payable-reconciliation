@@ -338,8 +338,13 @@ class Session:
             return self.state()
 
     # -------------------------------------------------------------------- run
-    def run_reconciliation(self):
+    def run_reconciliation(self, codes_text=None):
         with self.lock:
+            # The screen sends the code box's current text with the click, so a code typed just
+            # before pressing 대사 시작 is used even if its own change event has not arrived yet.
+            if codes_text is not None and str(codes_text) != self.account_codes:
+                self.account_codes = str(codes_text)
+                self._invalidate()
             if self.adding:
                 self._notice("info", "파일 분석 중", "파일 분석이 완료된 후 대사를 실행해주세요.")
                 return self.state()

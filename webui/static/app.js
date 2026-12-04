@@ -185,7 +185,7 @@ function bind() {
     $("codes").onkeydown = e => { if (e.key === "Enter") $("codes").blur(); };
   }
   if ($("edit")) $("edit").onclick = () => act("open_inputs");
-  if ($("run")) $("run").onclick = () => act("run_reconciliation");
+  if ($("run")) $("run").onclick = () => act("run_reconciliation", $("codes") ? $("codes").value : null);
   if ($("export")) $("export").onclick = () => act("export_month_end");
   if ($("save")) $("save").onclick = () => act("export_result");
   document.querySelectorAll("[data-view]").forEach(el => el.onclick = () => { view = el.dataset.view; selected = null; render(); });

@@ -44,6 +44,14 @@ class SessionTests(unittest.TestCase):
         self.s.run_reconciliation(); wait(self.s, "running")
         return self.s.state()
 
+    def test_the_code_box_text_sent_with_the_run_click_is_used(self):
+        # typed 25302 and clicked 대사 시작 before the box's own change event arrived
+        self.load()
+        self.s.run_reconciliation("25302"); wait(self.s, "running")
+        self.assertEqual(self.s.account_codes, "25302")
+        st = self.s.state()
+        self.assertEqual([r["vendor"] for r in st["result"]["rows"] if r["matched"]], ["한빛포장"])
+
     def test_adding_files_detects_the_month_and_names_the_files(self):
         self.s.add_paths("prior", [self.p]); wait(self.s)
         st = self.s.state()
