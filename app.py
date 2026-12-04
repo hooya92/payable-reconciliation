@@ -1173,6 +1173,9 @@ class App(ctk.CTk):
                     a,b=dup[0]
                     raise ValueError(f"동일한 파일 내용이 중복 추가되었습니다: {a[1]} / {b[1]}")
                 run=run_reconciliation(prior,raw,codes,p)
+                if run.statement_problem:
+                    # The classic screen has no unrecognised-statement export: report it as before.
+                    raise ValueError(f"명세서 양식을 인식하지 못했습니다: {run.statement_problem}")
                 after_digests=snapshot_file_digests(source_paths)
                 if before_digests != after_digests:
                     raise ValueError("대사 실행 중 입력 Excel이 변경되었습니다. 파일 저장이 끝난 뒤 다시 실행해주세요.")

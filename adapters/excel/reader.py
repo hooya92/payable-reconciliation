@@ -292,6 +292,11 @@ PRIOR_AMOUNT_HEADERS=("금액","미지급금","잔액","금액(원)","잔액(원
 PRIOR_HEADER_GROUPS=[PRIOR_CODE_HEADERS,PRIOR_NAME_HEADERS,PRIOR_DESC_HEADERS,PRIOR_AMOUNT_HEADERS]
 
 
+class StatementFormatError(ValueError):
+    """The statement's table could not be identified (its header columns). The rest of the
+    workflow can still copy the sheet as it is and say what is missing."""
+
+
 def _period_from_sheet_title(title):
     """Parse common monthly sheet names such as 26.07, 2026-07, 2026년 7월."""
     text=_text(title).strip()
@@ -376,7 +381,7 @@ def _select_prior_sheets(wb, groups, period):
     for ws in wb.worksheets:
         partial_row,matched=_partial_header_row(ws,groups,3)
         if partial_row:
-            raise ValueError(
+            raise StatementFormatError(
                 f"명세서의 '{ws.title}' 시트가 데이터 표처럼 보이지만 필수 헤더를 완전히 식별하지 못했습니다 "
                 f"(필수 항목 {matched}/4개 인식). 시트 구조를 확인해주세요."
             )
@@ -509,27 +514,55 @@ def classify_excel_input(path: str|Path) -> str:
 _PRIOR_GROUP_LABELS=("거래처코드","거래처명","적요","금액")
 
 
-def explain_unrecognized(path: str|Path) -> str:
-    """Why a file was not recognised: the closest header row and the statement columns it lacks."""
+def closest_statement_header(path: str|Path):
+    """(sheet title, header row, [found per column group], header texts) of the row that looks most
+    like a statement header, or None. A ledger-shaped row without 계정코드 is reported as
+    ('ledger', sheet title, row)."""
     groups=PRIOR_HEADER_GROUPS
     best=None
-    try:
-        wb=_load_workbook(path,read_only=True,data_only=False)
-    except Exception as exc:
-        return f"파일을 열지 못함 ({exc})"
+    wb=_load_workbook(path,read_only=True,data_only=False)
     try:
         for ws in wb.worksheets:
             limit=min(ws.max_row,30) if ws.max_row is not None else 30
             for r,row in enumerate(islice(ws.iter_rows(min_row=1,values_only=True),limit),start=1):
                 vals=[_header(v) for v in row]
                 if _looks_like_ledger(vals) and _douzone_columns(vals)["account_code"] is None:
-                    return (f"'{ws.title}' 시트 {r}행이 더존 원장 모양(차변·대변)이지만 행마다 붙은 계정코드 열이 없음 "
-                            "(계정별원장 형식). 전표·분개장처럼 계정코드 열이 있는 형식으로 내려받아 주세요")
+                    return ("ledger",ws.title,r)
                 hit=[any(_header(n) in vals for n in g) for g in groups]
                 if best is None or sum(hit)>sum(best[2]):
                     best=(ws.title,r,hit,[_text(v).strip() for v in row if not _is_blank(v)])
     finally:
         wb.close()
+    return best
+
+
+def looks_like_unfamiliar_statement(path: str|Path) -> bool:
+    """A statement whose header is only partly familiar (at least 2 of the 4 column groups),
+    and not a ledger. Such a file is accepted; anything less is not a statement table at all."""
+    try:
+        found=closest_statement_header(path)
+    except Exception:
+        return False
+    return bool(found) and found[0]!="ledger" and sum(found[2])>=2
+
+
+def is_ledger_without_account_code(path: str|Path) -> bool:
+    try:
+        found=closest_statement_header(path)
+    except Exception:
+        return False
+    return bool(found) and found[0]=="ledger"
+
+
+def explain_unrecognized(path: str|Path) -> str:
+    """Why a file was not recognised: the closest header row and the statement columns it lacks."""
+    try:
+        best=closest_statement_header(path)
+    except Exception as exc:
+        return f"파일을 열지 못함 ({exc})"
+    if best and best[0]=="ledger":
+        return (f"'{best[1]}' 시트 {best[2]}행이 더존 원장 모양(차변·대변)이지만 행마다 붙은 계정코드 열이 없음 "
+                "(계정별원장 형식). 전표·분개장처럼 계정코드 열이 있는 형식으로 내려받아 주세요")
     if best is None or not any(best[2]):
         return "명세서 머리글(거래처코드·거래처명·적요·금액)이 있는 행을 위 30행 안에서 찾지 못함"
     sheet,row,hit,found=best
@@ -695,7 +728,12 @@ def read_prior(path: str|Path, owner: str = "", period: AccountingPeriod|None=No
                 "자동 생성된 명세서에 검토필요 항목이 남아 있습니다. "
                 "본문을 확인·수정한 뒤 검토필요 시트를 삭제하고 다음 달 대사를 진행해주세요."
             )
-        selected=_select_prior_sheets(wb,groups,period)
+        try:
+            selected=_select_prior_sheets(wb,groups,period)
+        except StatementFormatError:
+            selected=[]
+        if not selected:
+            raise StatementFormatError(explain_unrecognized(path))
         for ws,hr,vals in selected:
             out.recognized_sheets.append(ws.title)
             cols={
@@ -707,7 +745,7 @@ def read_prior(path: str|Path, owner: str = "", period: AccountingPeriod|None=No
             required=("vendor_code","vendor_name","description","amount")
             missing=[x for x in required if not cols[x]]
             if missing:
-                raise ValueError("명세서 필수 헤더를 안전하게 식별하지 못했습니다: "+", ".join(missing))
+                raise StatementFormatError("명세서 필수 헤더를 안전하게 식별하지 못했습니다: "+", ".join(missing))
             out.detected_headers=[_text(v) for v in next(
                 islice(ws.iter_rows(min_row=hr,values_only=True),1), ()
             )]
