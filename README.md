@@ -1,5 +1,7 @@
 # 명세서 대사 프로그램
 
+[![소개 영상 (26초)](docs/intro-poster.jpg)](https://github.com/hooya92/payable-reconciliation/releases/download/intro-video/payable-recon-intro.mp4)
+
 전월 말 **거래처별 미지급금 명세서**와 당월 **더존 전표 Excel**을 맞춰 보고, **당월 말 명세서 초안**을 만들어 주는 Windows용 도구입니다. 확실한 것만 자동으로 맞추고, 사람이 봐야 할 것은 이유와 함께 골라 줍니다.
 
 ## 이렇게 씁니다
